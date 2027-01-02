@@ -411,7 +411,27 @@ const WorkspaceDataTable = ({
     }),
   };
 
-  const [tableCols, updateCols] = useTableColumnsForRows(columns, columnVisibility, workspacesData);
+  const effectiveColumnVisibility = useMemo(() => {
+    const merged: Record<string, boolean | undefined> = {
+      ownerId: false,
+      orgName: false,
+      ownerAvatar: false,
+    };
+    if (columnVisibility) {
+      Object.entries(columnVisibility).forEach(([key, value]) => {
+        if (value !== undefined) {
+          merged[key] = value;
+        }
+      });
+    }
+    return merged;
+  }, [columnVisibility]);
+
+  const [tableCols, updateCols] = useTableColumnsForRows(
+    columns,
+    effectiveColumnVisibility,
+    workspacesData,
+  );
 
   return (
     <ErrorBoundary>
@@ -434,7 +454,7 @@ const WorkspaceDataTable = ({
                 columns={columns}
                 data={workspacesData}
                 options={options}
-                columnVisibility={columnVisibility}
+                columnVisibility={effectiveColumnVisibility}
                 tableCols={tableCols}
                 updateCols={updateCols}
               />

@@ -477,18 +477,73 @@ describe('WorkspaceDataTable column wiring', () => {
     expect(data[0].updatedAt).toBe(WORKSPACE_ROW.updatedAt);
   });
 
-  it('keeps excluded backing columns excluded in tableCols across row updates', () => {
-    const { rerenderRow } = renderWithRow(WORKSPACE_ROW);
+  it('keeps excluded backing columns hidden across visibility toggles and row updates', () => {
+    (useGetSelectedOrganization as Mock).mockReturnValue({
+      selectedOrganization: { id: 'org-1' },
+    });
+    (useGetWorkspacesQuery as Mock).mockReturnValue({
+      data: { workspaces: [WORKSPACE_ROW], totalCount: 1 },
+      isLoading: false,
+    });
+
+    const getLatestProps = () => (ResponsiveDataTable as unknown as Mock).mock.calls.at(-1)[0];
     const getExcludedDisplay = () => {
-      const { tableCols } = (ResponsiveDataTable as unknown as Mock).mock.calls.at(-1)[0];
+      const { tableCols } = getLatestProps();
       return ['ownerId', 'orgName', 'ownerAvatar'].map(
         (name) => tableCols.find((c: any) => c.name === name).options?.display,
       );
     };
 
-    expect(getExcludedDisplay()).toEqual(['excluded', 'excluded', 'excluded']);
+    const renderWithVisibility = (columnVisibility: Record<string, boolean | undefined>) => (
+      <Provider store={store}>
+        <SistentThemeProvider initialMode="light">
+          <WorkspaceDataTable
+            handleWorkspaceModalOpen={vi.fn()}
+            handleTeamsModalOpen={vi.fn()}
+            handleActivityModalOpen={vi.fn()}
+            handleDeleteWorkspaceConfirm={vi.fn()}
+            columnVisibility={columnVisibility}
+            selectedWorkspace={{ id: '', name: '' }}
+            handleRowClick={vi.fn()}
+            setColumnVisibility={vi.fn()}
+            search=""
+            viewType="table"
+          />
+        </SistentThemeProvider>
+      </Provider>
+    );
 
-    rerenderRow({ ...WORKSPACE_ROW, id: 'ws-2', name: 'Beta' });
-    expect(getExcludedDisplay()).toEqual(['excluded', 'excluded', 'excluded']);
+    const { rerender } = render(renderWithVisibility({}));
+
+    expect(getLatestProps().columnVisibility).toEqual(
+      expect.objectContaining({ ownerId: false, orgName: false, ownerAvatar: false }),
+    );
+    expect(getExcludedDisplay()).toEqual([false, false, false]);
+
+    // Toggling an unrelated column must keep excluded columns hidden in both
+    // the table's columnVisibility prop and tableCols.
+    rerender(renderWithVisibility({ description: true, ownerId: undefined }));
+
+    expect(getLatestProps().columnVisibility).toEqual(
+      expect.objectContaining({
+        description: true,
+        ownerId: false,
+        orgName: false,
+        ownerAvatar: false,
+      }),
+    );
+    expect(getExcludedDisplay()).toEqual([false, false, false]);
+
+    // Explicitly enabling an excluded column must persist across row changes.
+    (useGetWorkspacesQuery as Mock).mockReturnValue({
+      data: { workspaces: [{ ...WORKSPACE_ROW, id: 'ws-2', name: 'Beta' }], totalCount: 1 },
+      isLoading: false,
+    });
+    rerender(renderWithVisibility({ ownerId: true }));
+
+    expect(getLatestProps().columnVisibility).toEqual(
+      expect.objectContaining({ ownerId: true, orgName: false, ownerAvatar: false }),
+    );
+    expect(getExcludedDisplay()).toEqual([true, false, false]);
   });
 });

@@ -1,5 +1,5 @@
 import React from 'react';
-import { render, screen } from '@testing-library/react';
+import { act, render, screen } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const importMeshModel = vi.fn();
@@ -13,10 +13,27 @@ vi.mock('@/components/designs/lifecycle/common', () => ({
   Loading: ({ message }: any) => <div data-testid="loading">{message}</div>,
 }));
 
+let eventListener: ((event: any) => void) | null = null;
+
+vi.mock('@sistent/sistent', () => ({
+  Alert: ({ children, severity }: any) => (
+    <div role="alert" data-severity={severity}>
+      {children}
+    </div>
+  ),
+}));
+
 vi.mock('@/components/layout/NotificationCenter', () => {
   const ctx = (require('react') as typeof import('react')).createContext({
     operationsCenterActorRef: {
-      on: (_event: any, _cb: any) => ({ unsubscribe: () => {} }),
+      on: (_event: any, cb: (event: any) => void) => {
+        eventListener = cb;
+        return {
+          unsubscribe: () => {
+            eventListener = null;
+          },
+        };
+      },
     },
   });
   return { NotificationCenterContext: ctx };
@@ -52,6 +69,7 @@ import FinishModelGenerateStep from './FinishModelGenerateStep';
 describe('FinishModelGenerateStep', () => {
   beforeEach(() => {
     importMeshModel.mockReset();
+    eventListener = null;
     mutationReturn = [importMeshModel, { isLoading: false, error: null }];
   });
 
@@ -63,12 +81,77 @@ describe('FinishModelGenerateStep', () => {
     expect(screen.getByTestId('loading')).toHaveTextContent('Generateing model');
   });
 
-  it('renders the error formatter when there is an error', () => {
-    mutationReturn = [importMeshModel, { isLoading: false, error: { msg: 'boom' } }];
+  it('renders a fallback error alert when an HTTP/network error occurs without a generateEvent', () => {
+    mutationReturn = [
+      importMeshModel,
+      { isLoading: false, error: { status: 500, data: { message: 'Internal server error' } } },
+    ];
 
     render(<FinishModelGenerateStep requestBody={{}} generateType="generate" />);
 
-    expect(screen.getByTestId('error-metadata')).toBeInTheDocument();
+    expect(screen.getByRole('alert')).toHaveTextContent('Internal server error');
+    expect(screen.queryByTestId('error-metadata')).not.toBeInTheDocument();
+  });
+
+  it('does not throw when generateEvent has no metadata on error', () => {
+    mutationReturn = [
+      importMeshModel,
+      { isLoading: false, error: { status: 'FETCH_ERROR', error: 'Network error' } },
+    ];
+
+    render(<FinishModelGenerateStep requestBody={{}} generateType="import" />);
+
+    act(() => {
+      eventListener?.({ data: { event: { action: 'import' } } });
+    });
+
+    expect(screen.getByRole('alert')).toHaveTextContent('Network error');
+  });
+
+  it('renders ErrorMetadataFormatter when generateEvent provides metadata.error', () => {
+    mutationReturn = [importMeshModel, { isLoading: false, error: { status: 400 } }];
+
+    render(<FinishModelGenerateStep requestBody={{}} generateType="generate" />);
+
+    act(() => {
+      eventListener?.({
+        data: { event: { action: 'generate', metadata: { error: { LongDescription: ['bad'] } } } },
+      });
+    });
+
+    expect(screen.getByTestId('error-metadata')).toHaveTextContent('bad');
+  });
+
+  it('renders ErrorMetadataFormatter with meshkit metadata when error carries a MeshKit payload', () => {
+    mutationReturn = [
+      importMeshModel,
+      {
+        isLoading: false,
+        error: { status: 422, meshkit: { code: '1001', message: 'Invalid model schema' } },
+      },
+    ];
+
+    render(<FinishModelGenerateStep requestBody={{}} generateType="generate" />);
+
+    expect(screen.getByTestId('error-metadata')).toHaveTextContent('Invalid model schema');
+  });
+
+  it('falls back to Alert when generateEvent.metadata.error is an empty object', () => {
+    mutationReturn = [
+      importMeshModel,
+      { isLoading: false, error: { status: 500, data: { message: 'Import failed' } } },
+    ];
+
+    render(<FinishModelGenerateStep requestBody={{}} generateType="import" />);
+
+    act(() => {
+      eventListener?.({
+        data: { event: { action: 'import', metadata: { error: {} } } },
+      });
+    });
+
+    expect(screen.getByRole('alert')).toHaveTextContent('Import failed');
+    expect(screen.queryByTestId('error-metadata')).not.toBeInTheDocument();
   });
 
   it('invokes importMeshModel on mount with the request body', () => {
